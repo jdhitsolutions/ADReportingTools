@@ -5,13 +5,24 @@ function _insertToggle {
     [cmdletbinding()]
     #The text to display, the name of the div, the data to collapse, and the heading style
     #the div Id needs to be alphanumeric text
-    Param([string]$Text, [string]$div, [object[]]$Data, [string]$Heading = "H2", [switch]$NoConvert)
+    Param(
+        [Parameter(Mandatory)]
+        [string]$Text,
+        [string]$div,
+        [object[]]$Data,
+        [ValidateSet('H1','H2','H3','H4','H5','H6')]
+        [string]$Heading = "H2",
+        [switch]$NoConvert
+    )
 
     $out = [System.Collections.Generic.list[string]]::New()
-    if (-Not $div) {
-        $div = $Text.Replace(" ", "_")
-    }
-    $out.add("<a href='javascript:toggleDiv(""$div"");' title='click to collapse or expand this section'><$Heading>$Text</$Heading></a><div id=""$div"">")
+    $safeDiv = if (-Not $div) { $Text } else { $div }
+
+    #Ensure div IDs are predictable and HTML-safe to avoid injection
+    $safeDiv = [regex]::Replace($safeDiv, "[^A-Za-z0-9_\-]", "_")
+    $encodedText = [System.Net.WebUtility]::HtmlEncode($Text)
+
+    $out.add("<a href='javascript:toggleDiv(\"$safeDiv\");' title='click to collapse or expand this section'><$Heading>$encodedText</$Heading></a><div id=\"$safeDiv\">")
     if ($NoConvert) {
         $out.Add($Data)
     }
@@ -26,19 +37,31 @@ Function _getPopData {
     [cmdletbinding()]
     param([string]$Identity)
 
-    Try {
-        $class = (Get-ADObject -Identity $identity -ErrorAction stop).objectclass
+    if ([string]::IsNullOrWhiteSpace($Identity)) {
+        throw [System.ArgumentException]::new("Identity cannot be null or empty.", "Identity")
     }
-    Catch {
-        #don't do anything
+
+    try {
+        $adObject = Get-ADObject -Identity $identity -ErrorAction Stop
     }
-    if ($class -eq 'user') {
-        $props = 'SamAccountName', 'Displayname', 'Title', 'Department', 'PasswordLastSet', 'LastLogonDate', 'Enabled', 'WhenCreated', 'WhenChanged'
-        Get-ADUser -Identity $identity -Property $props | Select-Object -Property $props
+    catch {
+        throw
     }
-    elseif ($class -eq 'computer') {
-        $props = 'DnsHostName', 'OperatingSystem', 'IPv4Address', 'Location', 'Enabled', 'WhenCreated', 'WhenChanged'
-        Get-ADComputer -Identity $identity -Property $props | Select-Object -Property $props
+
+    switch ($adObject.objectclass) {
+        'user' {
+            $props = 'SamAccountName', 'Displayname', 'Title', 'Department', 'PasswordLastSet', 'LastLogonDate', 'Enabled', 'WhenCreated', 'WhenChanged'
+            Get-ADUser -Identity $identity -Property $props | Select-Object -Property $props
+            break
+        }
+        'computer' {
+            $props = 'DnsHostName', 'OperatingSystem', 'IPv4Address', 'Location', 'Enabled', 'WhenCreated', 'WhenChanged'
+            Get-ADComputer -Identity $identity -Property $props | Select-Object -Property $props
+            break
+        }
+        default {
+            Write-Warning "Unsupported object class '$($adObject.objectclass)' for identity '$Identity'."
+        }
     }
 }
 
