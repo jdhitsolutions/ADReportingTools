@@ -32,37 +32,95 @@ Function Get-ADGroupUser {
             $members = $group | Get-ADGroupMember -Recursive
 
             Write-Verbose "[$((Get-Date).TimeofDay) PROCESS] Found $($members.name.count) members in total."
-            #get details about each group member
-            $getParams = @{
-                properties = 'PasswordLastSet', 'Description', 'Title', 'Displayname', 'Department'
-                Identity   = ""
-            }
-            foreach ($member in $members) {
-                Write-Verbose "[$((Get-Date).TimeofDay) PROCESS] member is a $($member.objectclass)"
-                $getParams.Identity = $member.distinguishedname
 
-                <#
-                    Not using Get-ADObject because it can't return the passwordLastSet property
-                #>
+            # Performance improvement: batch queries instead of N+1 individual queries
+            $properties = 'PasswordLastSet', 'Description', 'Title', 'Displayname', 'Department'
+
+            # Separate members by type for batch processing
+            $userMembers = @($members | Where-Object { $_.objectclass -eq "user" })
+            $computerMembers = @($members | Where-Object { $_.objectclass -eq "computer" })
+
+            Write-Verbose "[$((Get-Date).TimeofDay) PROCESS] Found $($userMembers.count) users and $($computerMembers.count) computers"
+
+            # Batch query all users at once
+            $allUsers = @{}
+            if ($userMembers.Count -gt 0) {
+                Write-Verbose "[$((Get-Date).TimeofDay) PROCESS] Batch querying $($userMembers.Count) users"
+                # Build filter for all users
+                $userDNs = $userMembers.distinguishedname -join "' -or DistinguishedName -eq '"
+                $userFilter = "DistinguishedName -eq '$userDNs'"
+
+                Try {
+                    Get-ADUser -LDAPFilter "(|$(($userMembers | ForEach-Object {"(distinguishedName=$($_.distinguishedname))"}) -join ''))" -Properties $properties | ForEach-Object {
+                        $allUsers[$_.DistinguishedName] = $_
+                    }
+                }
+                Catch {
+                    Write-Warning "Batch user query failed, falling back to individual queries: $($_.Exception.Message)"
+                    foreach ($user in $userMembers) {
+                        Try {
+                            $userData = Get-ADUser -Identity $user.distinguishedname -Properties $properties -ErrorAction Stop
+                            $allUsers[$user.DistinguishedName] = $userData
+                        }
+                        Catch {
+                            Write-Warning "Failed to get user $($user.distinguishedname): $($_.Exception.Message)"
+                        }
+                    }
+                }
+            }
+
+            # Batch query all computers at once
+            $allComputers = @{}
+            if ($computerMembers.Count -gt 0) {
+                Write-Verbose "[$((Get-Date).TimeofDay) PROCESS] Batch querying $($computerMembers.Count) computers"
+
+                Try {
+                    Get-ADComputer -LDAPFilter "(|$(($computerMembers | ForEach-Object {"(distinguishedName=$($_.distinguishedname))"}) -join ''))" -Properties $properties | ForEach-Object {
+                        $allComputers[$_.DistinguishedName] = $_
+                    }
+                }
+                Catch {
+                    Write-Warning "Batch computer query failed, falling back to individual queries: $($_.Exception.Message)"
+                    foreach ($computer in $computerMembers) {
+                        Try {
+                            $compData = Get-ADComputer -Identity $computer.distinguishedname -Properties $properties -ErrorAction Stop
+                            $allComputers[$computer.DistinguishedName] = $compData
+                        }
+                        Catch {
+                            Write-Warning "Failed to get computer $($computer.distinguishedname): $($_.Exception.Message)"
+                        }
+                    }
+                }
+            }
+
+            # Output results in original order
+            foreach ($member in $members) {
+                $grpMember = $null
+
                 if ($member.objectclass -eq "user") {
-                    $grpMember = Get-ADUser @getparams
+                    $grpMember = $allUsers[$member.distinguishedname]
                 }
                 elseif ($member.objectclass -eq "computer") {
-                    $grpMember = Get-ADComputer @getparams
+                    $grpMember = $allComputers[$member.distinguishedname]
                 }
 
-                Write-Verbose "[$((Get-Date).TimeofDay) PROCESS] $($grpMember.distinguishedname)"
-                [pscustomobject]@{
-                    PSTypeName        = "ADGroupUser"
-                    DistinguishedName = $grpMember.DistinguishedName
-                    Displayname       = $grpMember.Displayname
-                    Name              = $grpMember.name
-                    Title             = $grpMember.title
-                    Department        = $grpMember.Department
-                    Description       = $grpMember.Description
-                    Enabled           = $grpMember.Enabled
-                    PasswordLastSet   = $grpMember.PasswordLastSet
-                    Group             = $group.DistinguishedName
+                if ($grpMember) {
+                    Write-Verbose "[$((Get-Date).TimeofDay) PROCESS] $($grpMember.distinguishedname)"
+                    [pscustomobject]@{
+                        PSTypeName        = "ADGroupUser"
+                        DistinguishedName = $grpMember.DistinguishedName
+                        Displayname       = $grpMember.Displayname
+                        Name              = $grpMember.name
+                        Title             = $grpMember.title
+                        Department        = $grpMember.Department
+                        Description       = $grpMember.Description
+                        Enabled           = $grpMember.Enabled
+                        PasswordLastSet   = $grpMember.PasswordLastSet
+                        Group             = $group.DistinguishedName
+                    }
+                }
+                else {
+                    Write-Warning "Could not retrieve details for member: $($member.distinguishedname)"
                 }
             } #foreach
         } #if group was found

@@ -93,18 +93,22 @@ You will need to view event logs for more detail about these changes, including 
         #my default head
         $head = @"
 <Title>$ReportTitle</Title>
-<script type='text/javascript' src='https://ajax.googleapis.com/ajax/libs/jquery/1.4.4/jquery.min.js'>
-</script>
 <script type='text/javascript'>
+// Vanilla JavaScript - no jQuery dependency needed
 function toggleDiv(divId) {
-`$("#"+divId).toggle();
+    var element = document.getElementById(divId);
+    if (element) {
+        element.style.display = (element.style.display === 'none') ? 'block' : 'none';
+    }
 }
 function toggleAll() {
-var divs = document.getElementsByTagName('div');
-for (var i = 0; i < divs.length; i++) {
-var div = divs[i];
-`$("#"+div.id).toggle();
-}
+    var divs = document.getElementsByTagName('div');
+    for (var i = 0; i < divs.length; i++) {
+        var div = divs[i];
+        if (div.id) {
+            toggleDiv(div.id);
+        }
+    }
 }
 </script>
 "@

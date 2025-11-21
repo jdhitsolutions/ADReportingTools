@@ -1,5 +1,22 @@
 #private helper functions
 
+# Helper function to set AD command default parameters
+function Set-ADCommandDefaults {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [hashtable]$BoundParameters,
+        [string[]]$ParameterNames = @("Credential", "Server", "AuthType")
+    )
+
+    foreach ($param in $ParameterNames) {
+        if ($BoundParameters.ContainsKey($param)) {
+            Write-Verbose "Adding 'Get-AD*:$param' to script PSDefaultParameterValues"
+            $script:PSDefaultParameterValues["Get-AD*:$param"] = $BoundParameters[$param]
+        }
+    }
+}
+
 # private helper function to insert javascript code into my html
 function _insertToggle {
     [cmdletbinding()]

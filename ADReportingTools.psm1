@@ -1,8 +1,15 @@
 
 # dot source functions
-Get-ChildItem -Path $PSScriptRoot\Functions\*.ps1 |
-ForEach-Object {
-    . $_.FullName
+Get-ChildItem -Path $PSScriptRoot\Functions\*.ps1 | ForEach-Object {
+    Try {
+        Write-Verbose "Importing function from $($_.Name)"
+        . $_.FullName
+    }
+    Catch {
+        $errorMessage = "Failed to import function from $($_.Name): $($_.Exception.Message)"
+        Write-Error $errorMessage
+        throw $errorMessage
+    }
 }
 
 #region format and type updates
@@ -23,6 +30,12 @@ Update-TypeData -TypeName "ADDomainControllerHealth" -MemberType ScriptProperty 
 #region define module variables
 
 $ADUserReportingConfiguration = Get-Content $PSScriptRoot\configurations\aduser-categories.json | ConvertFrom-Json
+
+# Module configuration for externalized settings
+$Global:ADReportingToolsConfig = @{
+    CriticalDCServices = @('ntds', 'kdc', 'adws', 'dfsr', 'dfs', 'netlogon', 'samss', 'w32time')
+    Note = "Configuration for ADReportingTools module. Modify as needed for your environment."
+}
 
 #use $([char]0x1b) because it will work in Windows PowerShell and PowerShell 7.
 
@@ -84,23 +97,29 @@ $handle = $psCmd.BeginInvoke()
 $ADReportingHash.Add("Handle", $handle)
 
 #start a job to clean up the runspace after it closes
-[void](Start-ThreadJob -ScriptBlock {
+[void](Start-ThreadJob -Name "ADReportingTools-Cleanup" -ScriptBlock {
         param($handle, $ps, $sleep)
-        Write-Host "[$(Get-Date)] Sleeping in $sleep second loops"
-        Write-Host "Watching this runspace"
-        Write-Host ($ps.runspace | Out-String)
+        # Use Write-Verbose instead of Write-Host for background job
+        $VerbosePreference = 'Continue'
+        Write-Verbose "[$(Get-Date)] Monitoring runspace cleanup in $sleep second intervals"
+        Write-Verbose "Watching runspace: $($ps.runspace.InstanceId)"
+
         do {
             Start-Sleep -Seconds $sleep
         } Until ($handle.IsCompleted)
-        Write-Host "[$(Get-Date)] Closing runspace"
 
-        $ps.runspace.close()
-        Write-Host "[$(Get-Date)] Disposing runspace"
-        $ps.runspace.Dispose()
-        Write-Host "[$(Get-Date)] Disposing PowerShell"
-        $ps.dispose()
-
-        Write-Host "[$(Get-Date)] Ending job"
+        Try {
+            Write-Verbose "[$(Get-Date)] Closing runspace"
+            $ps.runspace.close()
+            Write-Verbose "[$(Get-Date)] Disposing runspace"
+            $ps.runspace.Dispose()
+            Write-Verbose "[$(Get-Date)] Disposing PowerShell"
+            $ps.dispose()
+            Write-Verbose "[$(Get-Date)] Cleanup job completed successfully"
+        }
+        Catch {
+            Write-Warning "Error during runspace cleanup: $($_.Exception.Message)"
+        }
     } -ArgumentList $handle, $pscmd, 10)
 
 #endregion
